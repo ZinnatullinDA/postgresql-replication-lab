@@ -1,3 +1,14 @@
+# Environment variables
 .env
-~$*.docx
+.env.*
+!.env.example
+
+# Database backups
 backups/
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+*.tmp

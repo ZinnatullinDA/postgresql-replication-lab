@@ -2,19 +2,24 @@
 services:
   primary:
     image: postgres:16
-    container_name: pg-primary
+    container_name: ${PRIMARY_CONTAINER}
     restart: unless-stopped
 
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: practice3
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REPLICATION_USER: ${REPLICATION_USER}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
 
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:${PRIMARY_PORT}:5432"
 
     volumes:
       - primary_data:/var/lib/postgresql/data
+      - ./config/init-primary.sh:/docker-entrypoint-initdb.d/01-init-primary.sh:ro
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/02-init.sql:ro
+      - ./sql/seed.sql:/docker-entrypoint-initdb.d/03-seed.sql:ro
 
     networks:
       - pg_network
@@ -33,51 +38,50 @@ services:
       - hot_standby=on
       - -c
       - synchronous_commit=local
+      - -c
+      - synchronous_standby_names=
 
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d practice3"]
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
       interval: 5s
       timeout: 5s
       retries: 10
 
   replica:
     image: postgres:16
-    container_name: pg-replica
+    container_name: ${REPLICA_CONTAINER}
     restart: unless-stopped
 
     depends_on:
       primary:
         condition: service_healthy
 
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      REPLICATION_USER: ${REPLICATION_USER}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+
     ports:
-      - "127.0.0.1:5434:5432"
+      - "127.0.0.1:${REPLICA_PORT}:5432"
 
     volumes:
       - replica_data:/var/lib/postgresql/data
+      - ./config/init-replica.sh:/usr/local/bin/init-replica.sh:ro
 
     networks:
       - pg_network
 
     entrypoint:
       - /bin/bash
-      - -ec
-      - |
-        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
-          mkdir -p "$$PGDATA"
-          chown postgres:postgres "$$PGDATA"
-          chmod 700 "$$PGDATA"
-
-          gosu postgres pg_basebackup \
-            -d "host=primary port=5432 user=replicator password=repl_password application_name=replica" \
-            -D "$$PGDATA" \
-            -Fp -Xs -P -R -w
-        fi
-
-        exec docker-entrypoint.sh postgres \
-          -c hot_standby=on
+      - /usr/local/bin/init-replica.sh
 
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d practice3"]
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
       interval: 5s
       timeout: 5s
       retries: 10
@@ -88,5 +92,5 @@ volumes:
 
 networks:
   pg_network:
-    name: practice3_net
+    name: ${NETWORK_NAME}
     driver: bridge
